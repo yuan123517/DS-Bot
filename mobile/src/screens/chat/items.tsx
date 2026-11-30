@@ -16,6 +16,7 @@ import { viewHasControls } from './inline-views.ts'
 import { handoffTitleOf, relayReplyText, roundEventText, settledQuestionPicks, stripLongNote, type RelayReplyData, type SettledQuestionData } from './settled.ts'
 import { viewAnswerText } from 'deep-view/core'
 import type { FileRef } from '../../team/file-preview.ts'
+import { isVideoFile } from '../../team/video-file.ts'
 
 export interface ImageRef { attachmentId: string; mime?: string; name?: string }
 
@@ -102,12 +103,41 @@ export const Item = memo(function Item({ item, p, flat, maxWidth, inRoom, sessio
     const subMeta = file.description && file.description !== '' ? file.description : extMeta
     const canAct = file.attachmentId !== undefined || file.seq !== undefined
     const target = { ...file, sessionId: file.sessionId ?? rowSessionId }
+    const isVideo = canAct && isVideoFile(file.name)
     const label = (
       <>
         <Text style={[type.small, { color: p.ink, fontWeight: '500' }]} numberOfLines={1}>{file.name}</Text>
         {subMeta !== '' ? <Text style={[type.caption, { color: p.ink3 }]} numberOfLines={1}>{subMeta}</Text> : null}
       </>
     )
+    if (isVideo) {
+      return (
+        <View key={file.attachmentId ?? `${file.seq ?? 'legacy'}:${file.index ?? 0}:${file.name}`}
+          style={{ marginTop: 6, borderRadius: 14, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: p.line2, backgroundColor: p.card, width: 240, maxWidth: '100%' }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Play ${file.name}`} onPress={() => onOpenFile?.(target)}
+            style={({ pressed }) => ({ height: 136, backgroundColor: '#111318', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}>
+            <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center', paddingLeft: 3 }}>
+              <Text style={{ fontSize: 18, color: '#111318', fontWeight: '700' }}>▶</Text>
+            </View>
+            <View style={{ position: 'absolute', left: 8, top: 8, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: 'rgba(0,0,0,0.6)' }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#fff', letterSpacing: 0.4 }}>VIDEO</Text>
+            </View>
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable accessibilityRole="button" onPress={() => onOpenFile?.(target)}
+              style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 8 }}>
+              {label}
+            </Pressable>
+            {onSaveFile === undefined ? null : (
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Save {name}', { name: file.name })} onPress={() => onSaveFile(target)}
+                style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, opacity: pressed ? 0.6 : 1 })}>
+                <Text style={[type.small, { color: p.accent, fontWeight: '600' }]}>{t('Save')}</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )
+    }
     return (
       <View key={file.attachmentId ?? `${file.seq ?? 'legacy'}:${file.index ?? 0}:${file.name}`}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: p.line2, backgroundColor: p.card }}>
