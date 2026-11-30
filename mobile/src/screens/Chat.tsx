@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
 import { downloadFile } from '../team/file-download'
 import { PreviewError, fileTarget, previewFormat, readFilePreview, type FilePreview, type FileRef } from '../team/file-preview.ts'
+import { isVideoFile, videoCacheKey } from '../team/video-file.ts'
 import { shareFile } from '../team/share-file'
 import type { Agent, Approval, Bot, Question, Room } from '../connection.ts'
 import { createChatCache, createChatHistory, refreshChatHistory, roomHeadPart } from '../team/chat-cache.ts'
@@ -25,6 +26,7 @@ import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-v
 import { learningForChat } from './chat/learning.ts'
 import { Composer, type Photo } from './chat/composer.tsx'
 import { DocumentView } from './chat/document-view'
+import { VideoPlayer } from './chat/video-player'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
 import { isComputerHandoff } from '../../../ds-bot/src/client/mark-states.js'
@@ -351,10 +353,21 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     previewRequest.current?.abort()
     setPreview(null)
   }, [])
+  const [video, setVideo] = useState<{ file: FileRef; name: string; uri?: string; mime?: string; error?: string } | null>(null)
+  const videoCache = useRef(new Map<string, { uri: string; name: string; mime: string }>())
+  const videoRequest = useRef(0)
+  const closeVideo = useCallback(() => {
+    videoRequest.current += 1
+    setVideo(null)
+  }, [])
   useEffect(() => {
     closePreview()
-    return () => previewRequest.current?.abort()
-  }, [chatKey, closePreview])
+    closeVideo()
+    return () => {
+      previewRequest.current?.abort()
+      videoRequest.current += 1
+    }
+  }, [chatKey, closePreview, closeVideo])
   const [photos, setPhotos] = useState<{ sessionId: string; refs: ImageRef[]; index: number } | null>(null)
   // Save hands the file to the phone: the host sends its bytes, the app writes them
   // to a cache file, and the system share sheet lets Android put it in Downloads or
@@ -379,6 +392,26 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     }, (failure: { code?: string; message?: string }) => setFileError(failure?.message ?? t('This file cannot be read here')))
   }, [call])
   const openFile = useCallback((file: FileRef) => {
+    if (isVideoFile(file.name)) {
+      setFileError(null)
+      const key = videoCacheKey(file, sessionId)
+      const cached = videoCache.current.get(key)
+      if (cached !== undefined) {
+        setVideo({ file, name: cached.name, uri: cached.uri, mime: cached.mime })
+        return
+      }
+      const reqId = ++videoRequest.current
+      setVideo({ file, name: file.name })
+      void downloadFile(call, fileTarget(file, sessionId)).then(saved => {
+        videoCache.current.set(key, saved)
+        if (videoRequest.current === reqId) setVideo({ file, name: saved.name, uri: saved.uri, mime: saved.mime })
+      }, failure => {
+        if (videoRequest.current !== reqId) return
+        const msg = (failure as { message?: string })?.message || t('This file cannot be read here')
+        setVideo({ file, name: file.name, error: msg })
+      })
+      return
+    }
     if (Platform.OS !== 'android' || previewFormat(file.name) === undefined) {
       if (file.attachmentId === undefined) saveFile(file)
       else readLongMessage(file)
@@ -733,6 +766,36 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
               : preview.body === undefined ? <ActivityIndicator style={styles.loading} color={p.accent} />
                 : preview.body.kind === 'html' ? <DocumentView content={preview.body.content} p={p} />
                   : <ScrollView contentContainerStyle={{ padding: 20 }}><Text selectable style={[type.bubble, { color: p.ink }]}>{preview.body.content}</Text></ScrollView>}
+          </View>
+        ) : null}
+      </Modal>
+      <Modal visible={video !== null} animationType="slide" onRequestClose={closeVideo}>
+        {video !== null ? (
+          <View style={[styles.reader, { backgroundColor: '#000', paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#111318', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' }}>
+              <Text accessibilityRole="header" numberOfLines={1} style={[type.settingsRow, { color: '#fff', flex: 1 }]}>{video.name}</Text>
+              {video.uri !== undefined ? (
+                <Pressable accessibilityRole="button" onPress={() => void shareFile({ uri: video.uri!, name: video.name, mime: video.mime ?? 'video/mp4' }).catch(() => {})}
+                  style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' }}>
+                  <Text style={[type.settingsRow, { color: p.accent }]}>{t('Save')}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" onPress={closeVideo} style={{ minHeight: 44, paddingLeft: 12, justifyContent: 'center' }}>
+                <Text style={[type.settingsRow, { color: p.accent }]}>{t('Done')}</Text>
+              </Pressable>
+            </View>
+            {video.error !== undefined ? (
+              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+                <Text accessibilityRole="alert" style={[type.bubble, { color: '#fff', textAlign: 'center' }]}>{video.error}</Text>
+              </View>
+            ) : video.uri === undefined ? (
+              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
+                <ActivityIndicator size="large" color={p.accent} />
+                <Text style={[type.small, { color: 'rgba(255,255,255,0.75)' }]}>{t('Loading…')}</Text>
+              </View>
+            ) : (
+              <VideoPlayer uri={video.uri} />
+            )}
           </View>
         ) : null}
       </Modal>
